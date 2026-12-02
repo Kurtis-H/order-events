@@ -47,7 +47,7 @@ public class OrderEventCodec {
     if (node == null || !node.isObject()) {
       throw new Failures.Poison("not a JSON object");
     }
-    int version = integer(node, "schemaVersion", 1, 1);
+    long version = integer(node, "schemaVersion", 1, 1);
     UUID messageId = uuid(node);
     String type = text(node, "type");
     if (!TYPES.contains(type)) {
