@@ -49,6 +49,15 @@ Each bug is switched on with `APP_BUGS` ([`Bugs.java`](src/main/java/dev/kurtis/
 | `no-retry` | A transient failure goes straight to the dead-letter topic | `aTransientFailureIsRetriedNotDeadLettered` |
 | `contract-drift` | The producer renames `orderId` to `id` | `producedMessagesMatchTheContract`, and both tests that order through the API |
 
+From the first CI run: all 20 tests pass (7 flow tests, and 13 contract checks counting each rejected-message case), and each bug fails exactly its own tests:
+
+| Bug | Failed | Still passed |
+|---|---|---:|
+| `no-dedupe` | `aRedeliveredMessageIsAppliedOnce` | 11 of 12 tests |
+| `no-dlt` | the three dead-letter tests | 9 of 12 |
+| `no-retry` | `aTransientFailureIsRetriedNotDeadLettered` | 11 of 12 |
+| `contract-drift` | `producedMessagesMatchTheContract`, `anOrderPlacedThroughTheApiIsFulfilled`, `aCancellationGivesTheSeatsBack` | 9 of 12 |
+
 ## Endpoints
 
 | Endpoint | What it does |

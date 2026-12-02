@@ -26,12 +26,12 @@ public class KafkaSetup {
   private static final Logger log = LoggerFactory.getLogger(KafkaSetup.class);
 
   @Bean
-  NewTopic orders() {
+  NewTopic ordersTopic() {
     return TopicBuilder.name(ORDERS).partitions(1).build();
   }
 
   @Bean
-  NewTopic deadLetters() {
+  NewTopic deadLetterTopic() {
     return TopicBuilder.name(DEAD_LETTERS).partitions(1).build();
   }
 
