@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 8 * * 4" # weekly, so a new dependency or image can't break it unnoticed
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Contract and flow tests (Kafka and Postgres in Testcontainers), every planted bug caught
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Contract and flow tests
+        run: scripts/mvn-retry.sh verify
+      - name: Every planted bug is caught by its own tests
+        run: scripts/prove-bugs.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Logs of the bug runs
+        if: failure()
+        run: tail -n 150 /tmp/prove-*.log 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-reports
+          path: target/surefire-reports
+          retention-days: 14
+
+  lint:
+    name: Scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install ruff==0.17.6
+      - run: ruff check scripts && ruff format --check scripts
+      - run: shellcheck scripts/*.sh
