@@ -27,6 +27,7 @@ jobs:
       - name: Contract and flow tests
         run: scripts/mvn-retry.sh verify
       - name: Every planted bug is caught by its own tests
+        shell: bash # with pipefail, so tee doesn't hide the exit code
         run: scripts/prove-bugs.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Logs of the bug runs
         if: failure()
