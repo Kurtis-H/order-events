@@ -47,16 +47,31 @@ Each bug is switched on with `APP_BUGS` ([`Bugs.java`](src/main/java/dev/kurtis/
 | `no-dedupe` | Processed message ids aren't recorded, so a redelivery is applied twice | `aRedeliveredMessageIsAppliedOnce` |
 | `no-dlt` | Failures are logged and dropped instead of dead-lettered | the three dead-letter tests |
 | `no-retry` | A transient failure goes straight to the dead-letter topic | `aTransientFailureIsRetriedNotDeadLettered` |
-| `contract-drift` | The producer renames `orderId` to `id` | `producedMessagesMatchTheContract`, and both tests that order through the API |
+| `contract-drift` | The producer renames `orderId` to `id` | `producedMessagesMatchTheContract`, and every test that orders through the API |
+| `dual-write` | No outbox: the event is sent after the order commits, with nothing kept to retry it | the four outbox crash tests and the broker-down test |
 
-From the first CI run: all 20 tests pass (7 flow tests, and 13 contract checks counting each rejected-message case), and each bug fails exactly its own tests:
+From the latest CI run: all 25 tests pass (12 flow, crash and broker-down tests, and 13 contract checks counting each rejected-message case), and each bug fails exactly its own tests. The "still passed" column counts test methods, so a parameterised contract test counts once:
 
 | Bug | Failed | Still passed |
 |---|---|---:|
-| `no-dedupe` | `aRedeliveredMessageIsAppliedOnce` | 11 of 12 tests |
-| `no-dlt` | the three dead-letter tests | 9 of 12 |
-| `no-retry` | `aTransientFailureIsRetriedNotDeadLettered` | 11 of 12 |
-| `contract-drift` | `producedMessagesMatchTheContract`, `anOrderPlacedThroughTheApiIsFulfilled`, `aCancellationGivesTheSeatsBack` | 9 of 12 |
+| `no-dedupe` | `aRedeliveredMessageIsAppliedOnce`, and the crash test that resends | 15 of 17 tests |
+| `no-dlt` | the three dead-letter tests | 14 of 17 |
+| `no-retry` | `aTransientFailureIsRetriedNotDeadLettered` | 16 of 17 |
+| `contract-drift` | `producedMessagesMatchTheContract` and the five tests that order through the API | 11 of 17 |
+| `dual-write` | the four outbox crash tests and the broker-down test | 12 of 17 |
+
+## The outbox, and the crashes it survives
+
+An order and its event commit together. The event is written to an `outbox` table in the order's own transaction, and [`OutboxRelay`](src/main/java/dev/kurtis/orders/OutboxRelay.java) publishes it to Kafka and marks it sent. Placing an order never waits for Kafka, so orders are taken while the broker is down and their events go out when it comes back.
+
+[`OutboxCrashTest`](src/test/java/dev/kurtis/orders/OutboxCrashTest.java) runs the relay by hand, so it can "crash" at the two moments a plain dual write gets wrong:
+
+| Crash | What must happen | Proven by |
+|---|---|---|
+| After the order commits, before anything is sent | The event is still waiting and goes out on the first pass after restart | `anOrderCommittedJustBeforeACrashStillHasItsEventSentAfterRestart` |
+| After Kafka took the events, before they were marked sent | They're sent again with the same message ids, and the consumer applies each once | `aCrashAfterSendingAndBeforeMarkingResendsAndTheConsumerAppliesEachEventOnce` |
+
+So an event can arrive twice but is never lost. The consumer's dedupe by message id makes the repeat harmless, and the `no-dedupe` bug run shows that the crash test fails without it. A relay pass locks its batch with `FOR UPDATE SKIP LOCKED`, so a second instance would take different rows.
 
 ## Endpoints
 
@@ -66,8 +81,9 @@ From the first CI run: all 20 tests pass (7 flow tests, and 13 contract checks c
 | `POST /orders/{id}/cancel` | Cancels once and publishes `OrderCancelled`; a second cancel is `409` |
 | `GET /shows/{id}/seats-sold` | Seats sold, as the fulfillment side sees it |
 | `GET /dead-letters` | The latest dead-lettered messages, with the reason each failed |
+| `GET /orders/outbox` | Events waiting to be published, and the age of the oldest: how far behind publishing is |
 
-The order is saved and its event sent in one database transaction, waiting for Kafka's acknowledgement, so a failed send doesn't leave an order without its event. A crash between the two could still, which is what a transactional outbox solves; that's the next step for a real service.
+The order and its event are saved in one database transaction through the outbox (above).
 
 ## Run it
 
