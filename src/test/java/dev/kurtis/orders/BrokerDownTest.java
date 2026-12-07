@@ -23,11 +23,11 @@ import org.springframework.context.annotation.Import;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 /**
- * Kafka unreachable (found in the Dec 2026 deep scan, B1). Placing an order waits for Kafka
- * inside its database transaction, so a wait with no bound held a connection per order for as
- * long as the producer's defaults allow (a minute). More such orders than the pool has
- * connections, and the read endpoints starved too. An order now fails fast with 503, and the
- * rest of the service keeps answering.
+ * Kafka unreachable. Found in the Dec 2026 deep scan (B1): placing an order waited for Kafka
+ * inside its database transaction, so more such orders than the pool has connections starved
+ * every read. The fix was a bounded wait and a fast 503. With the outbox, placing an order no
+ * longer waits on Kafka at all: orders are taken while the broker is down, their events wait
+ * in the outbox, and reads keep answering.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -55,13 +55,16 @@ class BrokerDownTest {
   @Value("${local.server.port}")
   int port;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  org.springframework.jdbc.core.JdbcTemplate db;
+
   @BeforeEach
   void setUp() {
     RestAssured.port = port;
   }
 
   @Test
-  void ordersFailFastAndReadsKeepAnsweringWhileKafkaIsDown() throws Exception {
+  void ordersAreTakenAndKeptForKafkaAndReadsKeepAnsweringWhileKafkaIsDown() throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(ORDERS);
     try {
       List<Future<Integer>> orders = new ArrayList<>();
@@ -78,7 +81,7 @@ class BrokerDownTest {
                         .extract()
                         .statusCode()));
       }
-      Thread.sleep(1_000); // the orders are now waiting on Kafka
+      Thread.sleep(1_000); // the relay is now waiting on Kafka
 
       long started = System.nanoTime();
       int read = given().get("/shows/42/seats-sold").then().extract().statusCode();
@@ -87,8 +90,11 @@ class BrokerDownTest {
       assertThat(readTook).as("a read while orders wait on Kafka").isLessThan(Duration.ofSeconds(10));
 
       for (Future<Integer> order : orders) {
-        assertThat(order.get(15, TimeUnit.SECONDS)).isEqualTo(503);
+        assertThat(order.get(15, TimeUnit.SECONDS)).as("an order while Kafka is down").isEqualTo(201);
       }
+      Long waiting =
+          db.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL", Long.class);
+      assertThat(waiting).as("every order's event waits in the outbox for Kafka").isEqualTo(ORDERS);
     } finally {
       pool.shutdownNow();
     }

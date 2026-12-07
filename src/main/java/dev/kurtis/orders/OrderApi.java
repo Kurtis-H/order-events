@@ -1,16 +1,15 @@
 package dev.kurtis.orders;
 
 import java.net.URI;
-import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -25,17 +24,19 @@ public class OrderApi {
 
   public record OrderRequest(Long showId, Integer seats) {}
 
-  /** Longer than the producer's own delivery timeout, so that one normally answers first. */
-  static final Duration SEND_TIMEOUT = Duration.ofSeconds(12);
-
   private final JdbcTemplate db;
   private final KafkaTemplate<String, String> kafka;
   private final OrderEventCodec codec;
+  private final OutboxRelay relay;
+  private final Bugs bugs;
 
-  public OrderApi(JdbcTemplate db, KafkaTemplate<String, String> kafka, OrderEventCodec codec) {
+  public OrderApi(
+      JdbcTemplate db, KafkaTemplate<String, String> kafka, OrderEventCodec codec, OutboxRelay relay, Bugs bugs) {
     this.db = db;
     this.kafka = kafka;
     this.codec = codec;
+    this.relay = relay;
+    this.bugs = bugs;
   }
 
   @PostMapping
@@ -74,30 +75,38 @@ public class OrderApi {
     return Map.of("id", id, "cancelled", true);
   }
 
+  /** Pending outbox rows and the age of the oldest: how far behind publishing is. */
+  @GetMapping("/outbox")
+  public Map<String, Object> outbox() {
+    return relay.pending();
+  }
+
   /**
-   * Sends and waits for Kafka's acknowledgement, inside the database transaction: if the send
-   * fails, the order isn't saved either. (A transactional outbox would also survive a crash
-   * between the two; that's the next step for a real service.)
-   *
-   * <p>The wait is bounded, here and in the producer's settings (application.properties): this
-   * request holds a database connection until it returns, so an unbounded wait on a down broker
-   * let a handful of orders take every connection, and the reads failed too.
+   * Writes the event to the outbox in this request's transaction: the order and its event are
+   * saved together or not at all, and nothing here waits for Kafka. OutboxRelay publishes it.
+   * Before the outbox, the request sent to Kafka and waited inside the transaction: a down
+   * broker failed every order, and a crash between the send and the commit could publish an
+   * event for an order that was never saved.
    */
   private void publish(OrderEvent event) {
-    try {
-      kafka
-          .send(KafkaSetup.ORDERS, String.valueOf(event.orderId()), codec.write(event))
-          .get(SEND_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("interrupted while publishing", e);
-    } catch (ExecutionException
-        | TimeoutException
-        | org.apache.kafka.common.KafkaException
-        | org.springframework.kafka.KafkaException e) {
-      // The KafkaExceptions: the producer gave up before sending (no broker within
-      // max.block.ms), thrown here rather than through the future, depending on the version.
-      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "could not publish the order event");
+    String key = String.valueOf(event.orderId());
+    String payload = codec.write(event);
+    if (bugs.on(Bugs.DUAL_WRITE)) {
+      // Planted bug: send after the commit, no outbox, failures ignored. A broker that's down
+      // (or a crash) at that moment loses the event for good.
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              try {
+                kafka.send(KafkaSetup.ORDERS, key, payload);
+              } catch (RuntimeException ignored) {
+                // lost
+              }
+            }
+          });
+      return;
     }
+    db.update("INSERT INTO outbox (message_key, payload) VALUES (?, ?)", key, payload);
   }
 }

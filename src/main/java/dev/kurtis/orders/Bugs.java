@@ -25,7 +25,13 @@ public class Bugs {
   /** The producer renames orderId to id, breaking the contract consumers rely on. */
   public static final String CONTRACT_DRIFT = "contract-drift";
 
-  public static final Set<String> KNOWN = Set.of(NO_DEDUPE, NO_DLT, NO_RETRY, CONTRACT_DRIFT);
+  /**
+   * No outbox: the order commits, then its event is sent with nothing kept to retry it. A
+   * broker that's down, or a crash, at that moment loses the event for good.
+   */
+  public static final String DUAL_WRITE = "dual-write";
+
+  public static final Set<String> KNOWN = Set.of(NO_DEDUPE, NO_DLT, NO_RETRY, CONTRACT_DRIFT, DUAL_WRITE);
 
   private final Set<String> on;
 

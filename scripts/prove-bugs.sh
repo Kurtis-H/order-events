@@ -5,16 +5,17 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 declare -A EXPECTED=(
-  [no-dedupe]="aRedeliveredMessageIsAppliedOnce"
+  [no-dedupe]="aRedeliveredMessageIsAppliedOnce aCrashAfterSendingAndBeforeMarkingResendsAndTheConsumerAppliesEachEventOnce"
   [no-dlt]="aPoisonMessageIsDeadLetteredAndDoesNotBlockTheNext aBrokenContractIsDeadLetteredWithTheReason aMessageThatKeepsFailingIsDeadLettered"
   [no-retry]="aTransientFailureIsRetriedNotDeadLettered"
-  [contract-drift]="producedMessagesMatchTheContract anOrderPlacedThroughTheApiIsFulfilled aCancellationGivesTheSeatsBack"
+  [contract-drift]="producedMessagesMatchTheContract anOrderPlacedThroughTheApiIsFulfilled aCancellationGivesTheSeatsBack anOrderCommittedJustBeforeACrashStillHasItsEventSentAfterRestart aCrashAfterSendingAndBeforeMarkingResendsAndTheConsumerAppliesEachEventOnce aCancellationGoesThroughTheOutboxToo"
+  [dual-write]="anOrderCommittedJustBeforeACrashStillHasItsEventSentAfterRestart aCrashAfterSendingAndBeforeMarkingResendsAndTheConsumerAppliesEachEventOnce aCancellationGoesThroughTheOutboxToo theOutboxEndpointReportsWhatIsWaiting ordersAreTakenAndKeptForKafkaAndReadsKeepAnsweringWhileKafkaIsDown"
 )
 
 failures=0
 echo "| Bug | Result |"
 echo "|---|---|"
-for bug in no-dedupe no-dlt no-retry contract-drift; do
+for bug in no-dedupe no-dlt no-retry contract-drift dual-write; do
   rm -rf target/surefire-reports
   if APP_BUGS=$bug scripts/mvn-retry.sh -q test > "/tmp/prove-$bug.log" 2>&1; then
     echo "| \`$bug\` | **missed**: every test passed |"
