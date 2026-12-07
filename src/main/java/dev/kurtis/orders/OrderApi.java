@@ -1,7 +1,11 @@
 package dev.kurtis.orders;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,6 +24,9 @@ import org.springframework.web.server.ResponseStatusException;
 public class OrderApi {
 
   public record OrderRequest(Long showId, Integer seats) {}
+
+  /** Longer than the producer's own delivery timeout, so that one normally answers first. */
+  static final Duration SEND_TIMEOUT = Duration.ofSeconds(12);
 
   private final JdbcTemplate db;
   private final KafkaTemplate<String, String> kafka;
@@ -71,14 +78,25 @@ public class OrderApi {
    * Sends and waits for Kafka's acknowledgement, inside the database transaction: if the send
    * fails, the order isn't saved either. (A transactional outbox would also survive a crash
    * between the two; that's the next step for a real service.)
+   *
+   * <p>The wait is bounded, here and in the producer's settings (application.properties): this
+   * request holds a database connection until it returns, so an unbounded wait on a down broker
+   * let a handful of orders take every connection, and the reads failed too.
    */
   private void publish(OrderEvent event) {
     try {
-      kafka.send(KafkaSetup.ORDERS, String.valueOf(event.orderId()), codec.write(event)).get();
+      kafka
+          .send(KafkaSetup.ORDERS, String.valueOf(event.orderId()), codec.write(event))
+          .get(SEND_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted while publishing", e);
-    } catch (java.util.concurrent.ExecutionException e) {
+    } catch (ExecutionException
+        | TimeoutException
+        | org.apache.kafka.common.KafkaException
+        | org.springframework.kafka.KafkaException e) {
+      // The KafkaExceptions: the producer gave up before sending (no broker within
+      // max.block.ms), thrown here rather than through the future, depending on the version.
       throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "could not publish the order event");
     }
   }
