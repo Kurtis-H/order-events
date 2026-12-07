@@ -22,6 +22,25 @@
     <json-schema-validator.version>1.5.9</json-schema-validator.version>
   </properties>
 
+  <!-- Kafka's client brings these compression libraries in. The versions it
+       pins have known advisories (3 high), found by the dependency audit; these
+       are the fixed releases. Drop each line once kafka-clients pins at least
+       that version itself. -->
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>at.yawk.lz4</groupId>
+        <artifactId>lz4-java</artifactId>
+        <version>1.11.4</version>
+      </dependency>
+      <dependency>
+        <groupId>org.xerial.snappy</groupId>
+        <artifactId>snappy-java</artifactId>
+        <version>1.1.10.9</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <dependencies>
     <dependency>
       <groupId>org.springframework.boot</groupId>
