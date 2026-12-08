@@ -1,8 +1,10 @@
 package dev.kurtis.orders;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
@@ -16,8 +18,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Publishes the outbox to Kafka in order, then marks what Kafka acknowledged.
  *
  * <p>One pass locks a batch of unpublished rows (SKIP LOCKED, so a second relay instance takes
- * different rows), sends each and waits for the acknowledgement, and marks the batch in the
- * same transaction. If anything fails or the process dies part way, the transaction rolls
+ * different rows), sends them all and waits for every acknowledgement, and marks the batch in
+ * the same transaction. If anything fails or the process dies part way, the transaction rolls
  * back and the whole batch is sent again on the next pass. Rows that Kafka already took
  * arrive twice, and the consumer drops the repeat by messageId.
  */
@@ -51,9 +53,7 @@ public class OutboxRelay {
                       "SELECT id, message_key, payload FROM outbox WHERE published_at IS NULL"
                           + " ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
                       BATCH);
-              for (Map<String, Object> row : rows) {
-                send((String) row.get("message_key"), (String) row.get("payload"));
-              }
+              sendAll(rows);
               if (crashAfterSendOnce.compareAndSet(true, false)) {
                 throw new SimulatedCrash();
               }
@@ -74,14 +74,26 @@ public class OutboxRelay {
             + " FROM outbox WHERE published_at IS NULL");
   }
 
-  private void send(String key, String payload) {
+  /**
+   * Hands the whole batch to the producer, then waits for every acknowledgement. Waiting for
+   * each one before sending the next capped the relay at one round trip per event: the k6
+   * test's burst of 1,500 orders left 1,481 waiting and the oldest 9 s behind. Order is kept:
+   * one producer, idempotent, sends each partition's messages in order even with several in
+   * flight.
+   */
+  private void sendAll(List<Map<String, Object>> rows) {
+    List<CompletableFuture<?>> acks = new ArrayList<>(rows.size());
     try {
-      kafka.send(KafkaSetup.ORDERS, key, payload).get(SEND_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+      for (Map<String, Object> row : rows) {
+        acks.add(kafka.send(KafkaSetup.ORDERS, (String) row.get("message_key"), (String) row.get("payload")));
+      }
+      CompletableFuture.allOf(acks.toArray(CompletableFuture[]::new))
+          .get(SEND_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted while publishing", e);
     } catch (Exception e) {
-      throw new IllegalStateException("Kafka didn't take outbox message " + key, e);
+      throw new IllegalStateException("Kafka didn't take an outbox batch of " + rows.size(), e);
     }
   }
 
