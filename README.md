@@ -73,6 +73,17 @@ An order and its event commit together. The event is written to an `outbox` tabl
 
 So an event can arrive twice but is never lost. The consumer's dedupe by message id makes the repeat harmless, and the `no-dedupe` bug run shows that the crash test fails without it. A relay pass locks its batch with `FOR UPDATE SKIP LOCKED`, so a second instance would take different rows.
 
+## Under load
+
+[`perf/orders.js`](perf/orders.js) runs in its own CI job, against the jar with Postgres and Kafka as service containers. 25 virtual users place 1,500 orders as fast as they can, while a watcher samples `GET /orders/outbox` every half second. At the end it requires seats sold to equal seats ordered exactly: every event arrived, and none was counted twice.
+
+**The first run failed its lag budget.** The 1,500 orders arrived in under two seconds, and the relay fell behind: 1,481 events waiting, the oldest for 9 seconds. The cause was that the relay waited for Kafka to acknowledge each event before sending the next, so it could only manage one round trip per event. It now hands the whole batch to the producer, then waits for every acknowledgement. The idempotent producer keeps each partition's order, and the batch is still marked only after every acknowledgement arrives.
+
+| Run | POST /orders p95 | Most events waiting | Oldest wait | Delivered exactly once |
+|---|---:|---:|---:|---|
+| Waiting for each ack | 57 ms | 1,481 | 9 s (budget 5 s) | 3,000 of 3,000 seats |
+| Whole batch, then the acks | 82 ms | 540 | under 1 s | 3,000 of 3,000 seats |
+
 ## Endpoints
 
 | Endpoint | What it does |
