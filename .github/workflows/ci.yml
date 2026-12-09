@@ -103,3 +103,73 @@ jobs:
           name: k6-summary
           path: /tmp/k6-summary.json
           retention-days: 14
+
+  chaos:
+    name: Chaos under load (Toxiproxy cuts Kafka and Postgres); no event lost or doubled
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: orders
+          POSTGRES_USER: orders
+          POSTGRES_PASSWORD: orders
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U orders" --health-interval 5s --health-timeout 5s --health-retries 10
+      kafka:
+        # Advertises the proxy's address, so every client connection (not just the first)
+        # goes through Toxiproxy.
+        image: apache/kafka:3.9.1
+        env:
+          KAFKA_NODE_ID: "1"
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:19092
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+          KAFKA_NUM_PARTITIONS: "3"
+      toxiproxy:
+        image: ghcr.io/shopify/toxiproxy:2.12.0
+        ports: ["8474:8474", "19092:19092", "15432:15432"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Put Toxiproxy in front of Kafka and Postgres
+        run: |
+          curl -sf -X POST localhost:8474/proxies -d '{"name":"kafka","listen":"0.0.0.0:19092","upstream":"kafka:9092"}'
+          curl -sf -X POST localhost:8474/proxies -d '{"name":"postgres","listen":"0.0.0.0:15432","upstream":"postgres:5432"}'
+      - name: Build the service
+        run: scripts/mvn-retry.sh -q package -DskipTests
+      - name: Start the service, connected only through the proxies
+        env:
+          DB_URL: jdbc:postgresql://localhost:15432/orders
+          KAFKA_BOOTSTRAP: localhost:19092
+        run: |
+          nohup java -jar target/order-events-1.0.0.jar > /tmp/service.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf localhost:8080/orders/outbox > /dev/null && break; sleep 1; done
+          curl -sf localhost:8080/orders/outbox > /dev/null || { cat /tmp/service.log; exit 1; }
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+        with:
+          k6-version: "2.4.0"
+      - name: 60 s of orders; Kafka slowed, then cut for 8 s; Postgres cut for 5 s
+        run: SHOW=$(date +%s) k6 run perf/chaos.js
+      - name: Every committed order sold exactly once, nothing dead-lettered
+        run: |
+          show=$(PGPASSWORD=orders psql -h localhost -U orders -d orders -tAc "SELECT max(show_id) FROM orders")
+          scripts/check-chaos.sh "$show" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Service log
+        if: failure()
+        run: grep -E "WARN|ERROR" /tmp/service.log | tail -n 80
