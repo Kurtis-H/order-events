@@ -22,12 +22,12 @@ export const options = {
       executor: "constant-arrival-rate",
       rate: 20,
       timeUnit: "1s",
-      duration: "60s",
+      duration: "100s",
       preAllocatedVUs: 50,
       maxVUs: 800,
       exec: "order",
     },
-    chaos: { executor: "shared-iterations", vus: 1, iterations: 1, exec: "chaos", maxDuration: "70s" },
+    chaos: { executor: "shared-iterations", vus: 1, iterations: 1, exec: "chaos", maxDuration: "110s" },
   },
 };
 
@@ -67,6 +67,19 @@ export function chaos() {
   console.log("chaos: Postgres down for 5 s while the consumer works through the backlog");
   enable("postgres", false);
   sleep(5);
+  enable("postgres", true);
+  console.log("chaos: Postgres back");
+  // Five seconds is shorter than the connection pool's 30 s wait, so the consumer just
+  // waits it out. A longer outage outlasts the wait and the retries.
+  sleep(5);
+  console.log("chaos: Kafka down for 5 s, to build another backlog");
+  enable("kafka", false);
+  sleep(5);
+  enable("kafka", true);
+  sleep(0.5);
+  console.log("chaos: Postgres down for 45 s while the consumer works through it");
+  enable("postgres", false);
+  sleep(45);
   enable("postgres", true);
   console.log("chaos: Postgres back");
   sleep(10);

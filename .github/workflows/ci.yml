@@ -164,7 +164,7 @@ jobs:
       - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
         with:
           k6-version: "2.4.0"
-      - name: 60 s of orders; Kafka slowed, then cut for 8 s; Postgres cut as the backlog drains, and again later
+      - name: 100 s of orders; Kafka slowed and cut; Postgres cut for 5 s and then 45 s as backlogs drain, and once more
         run: SHOW=$(date +%s) k6 run perf/chaos.js
       - name: Every committed order sold exactly once, nothing dead-lettered
         run: |
