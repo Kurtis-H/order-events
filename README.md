@@ -104,6 +104,18 @@ The first version of the test passed for the wrong reason. It cut Postgres while
 
 The consumer survives the 45 s cut because each retry waits up to 30 s for a connection, so its retries span about two minutes. An outage longer than that would send events to the dead-letter topic, from which they would have to be replayed.
 
+## Mutation testing
+
+[PIT](https://pitest.org/) makes small changes to the service and requires a test to fail for each one. Every test here runs against real Kafka and Postgres, so it runs as its own CI job and fails below 85%. The first run killed 65 of 72 mutants (90%).
+
+The first run also found a gap: `POST /orders/{id}/cancel` could return an empty body and the cancellation test still passed, because it checked only the status. It now checks the body as well.
+
+Most of the remaining survivors are:
+- logging, or test seams;
+- interrupt handling during shutdown;
+- a planted-bug branch;
+- the dead-letter listing, which the contract tests read through the database rather than the endpoint.
+
 ## Endpoints
 
 | Endpoint | What it does |
