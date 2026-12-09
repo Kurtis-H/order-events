@@ -102,11 +102,6 @@ jobs:
           k6-version: "2.4.0"
       - name: 1,500 orders; the outbox keeps up and every event arrives once
         shell: bash
-        env:
-          # k6's own dashboard, exported as one HTML file at the end (no server kept running).
-          K6_WEB_DASHBOARD: "true"
-          K6_WEB_DASHBOARD_PORT: "-1"
-          K6_WEB_DASHBOARD_EXPORT: /tmp/k6-report.html
         run: k6 run --summary-export /tmp/k6-summary.json perf/orders.js | tee /tmp/k6.txt
       - name: Service log
         if: failure()
@@ -115,9 +110,7 @@ jobs:
         if: always()
         with:
           name: k6-summary
-          path: |
-            /tmp/k6-summary.json
-            /tmp/k6-report.html
+          path: /tmp/k6-summary.json
           retention-days: 14
 
   mutation:
@@ -221,6 +214,8 @@ jobs:
       - name: 100 s of orders; Kafka slowed and cut; Postgres cut for 5 s and then 45 s as backlogs drain, and once more
         env:
           # k6's own dashboard, exported as one HTML file at the end (no server kept running).
+          # Only here, where nothing is gated on latency: on the load test it shares the
+          # runner with the service, Kafka and Postgres, and p95 rose from ~55 ms to 124-336 ms.
           K6_WEB_DASHBOARD: "true"
           K6_WEB_DASHBOARD_PORT: "-1"
           K6_WEB_DASHBOARD_EXPORT: /tmp/k6-chaos-report.html
