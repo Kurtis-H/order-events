@@ -18,7 +18,7 @@
 
   <properties>
     <java.version>21</java.version>
-    <rest-assured.version>6.3.0</rest-assured.version>
+    <rest-assured.version>7.0.0</rest-assured.version>
     <json-schema-validator.version>1.5.9</json-schema-validator.version>
   </properties>
 
