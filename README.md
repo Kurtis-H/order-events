@@ -84,6 +84,18 @@ So an event can arrive twice but is never lost. The consumer's dedupe by message
 | Waiting for each ack | 57 ms | 1,481 | 9 s (budget 5 s) | 3,000 of 3,000 seats |
 | Whole batch, then the acks | 82 ms | 540 | under 1 s | 3,000 of 3,000 seats |
 
+## Mutation testing
+
+[PIT](https://pitest.org/) makes small changes to the service and requires a test to fail for each one. Every test here runs against real Kafka and Postgres, so it runs as its own CI job and fails below 85%. The first run killed 65 of 72 mutants (90%).
+
+The first run also found a gap: `POST /orders/{id}/cancel` could return an empty body and the cancellation test still passed, because it checked only the status. It now checks the body as well.
+
+Most of the remaining survivors are:
+- logging, or test seams;
+- interrupt handling during shutdown;
+- a planted-bug branch;
+- the dead-letter listing, which the contract tests read through the database rather than the endpoint.
+
 ## Endpoints
 
 | Endpoint | What it does |

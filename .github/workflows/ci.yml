@@ -118,7 +118,7 @@ jobs:
           java-version: "21"
           cache: maven
       - name: Mutate the service and run its tests against each change
-        run: mvn -ntp -q test-compile org.pitest:pitest-maven:mutationCoverage -Dthreshold=0
+        run: mvn -ntp -q test-compile org.pitest:pitest-maven:mutationCoverage -Dthreshold=85
       - name: Score and surviving mutants
         if: always()
         shell: bash
