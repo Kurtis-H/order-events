@@ -1,5 +1,5 @@
 // Chaos under load: orders at a steady rate while Toxiproxy slows Kafka, cuts it, then
-// cuts Postgres. Run with Toxiproxy in front of both (see the chaos job in ci.yml):
+// cuts Postgres twice: as the Kafka backlog drains, and again at steady state. Run with Toxiproxy in front of both (see the chaos job in ci.yml):
 //   SHOW=$(date +%s) k6 run perf/chaos.js
 //
 // Orders taken while Postgres is down may fail; that's allowed. What isn't: an order that
@@ -60,9 +60,17 @@ export function chaos() {
   sleep(8);
   enable("kafka", true);
   toxi("DELETE", "/proxies/kafka/toxics/slow");
-  console.log("chaos: Kafka back");
-  sleep(7);
-  console.log("chaos: Postgres down for 5 s");
+  console.log("chaos: Kafka back; the relay sends the backlog");
+  // While no order can commit, no new event exists, so a Postgres cut on its own never
+  // meets the consumer mid-message. Cut it while the backlog is arriving instead.
+  sleep(0.5);
+  console.log("chaos: Postgres down for 5 s while the consumer works through the backlog");
+  enable("postgres", false);
+  sleep(5);
+  enable("postgres", true);
+  console.log("chaos: Postgres back");
+  sleep(10);
+  console.log("chaos: Postgres down again for 5 s, at steady state");
   enable("postgres", false);
   sleep(5);
   enable("postgres", true);

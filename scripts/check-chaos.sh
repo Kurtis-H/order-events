@@ -5,7 +5,7 @@ set -euo pipefail
 show="$1"
 q() { PGPASSWORD=orders psql -h localhost -p 5432 -U orders -d orders -tAc "$1"; }
 accepted=$(python3 -c 'import json;print(json.load(open("/tmp/chaos-accepted.json"))["seats"])')
-for i in $(seq 1 120); do
+for _ in $(seq 1 120); do
   committed=$(q "SELECT coalesce(sum(seats),0) FROM orders WHERE show_id=$show")
   sold=$(q "SELECT coalesce((SELECT seats FROM seats_sold WHERE show_id=$show),0)")
   pending=$(q "SELECT count(*) FROM outbox WHERE published_at IS NULL")
