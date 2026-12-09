@@ -29,14 +29,21 @@ public class OrderApi {
   private final OrderEventCodec codec;
   private final OutboxRelay relay;
   private final Bugs bugs;
+  private final TraceCarry traces;
 
   public OrderApi(
-      JdbcTemplate db, KafkaTemplate<String, String> kafka, OrderEventCodec codec, OutboxRelay relay, Bugs bugs) {
+      JdbcTemplate db,
+      KafkaTemplate<String, String> kafka,
+      OrderEventCodec codec,
+      OutboxRelay relay,
+      Bugs bugs,
+      TraceCarry traces) {
     this.db = db;
     this.kafka = kafka;
     this.codec = codec;
     this.relay = relay;
     this.bugs = bugs;
+    this.traces = traces;
   }
 
   @PostMapping
@@ -107,6 +114,7 @@ public class OrderApi {
           });
       return;
     }
-    db.update("INSERT INTO outbox (message_key, payload) VALUES (?, ?)", key, payload);
+    db.update(
+        "INSERT INTO outbox (message_key, payload, traceparent) VALUES (?, ?, ?)", key, payload, traces.current());
   }
 }

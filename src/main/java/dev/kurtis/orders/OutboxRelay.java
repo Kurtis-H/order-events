@@ -33,14 +33,17 @@ public class OutboxRelay {
   private final JdbcTemplate db;
   private final KafkaTemplate<String, String> kafka;
   private final TransactionTemplate tx;
+  private final TraceCarry traces;
 
   /** Test seam: die after the sends and before the mark, once. Never set in production. */
   final AtomicBoolean crashAfterSendOnce = new AtomicBoolean();
 
-  public OutboxRelay(JdbcTemplate db, KafkaTemplate<String, String> kafka, TransactionTemplate tx) {
+  public OutboxRelay(
+      JdbcTemplate db, KafkaTemplate<String, String> kafka, TransactionTemplate tx, TraceCarry traces) {
     this.db = db;
     this.kafka = kafka;
     this.tx = tx;
+    this.traces = traces;
   }
 
   /** One pass. Returns how many rows it published; throws if a send failed (nothing marked). */
@@ -50,7 +53,7 @@ public class OutboxRelay {
             status -> {
               List<Map<String, Object>> rows =
                   db.queryForList(
-                      "SELECT id, message_key, payload FROM outbox WHERE published_at IS NULL"
+                      "SELECT id, message_key, payload, traceparent FROM outbox WHERE published_at IS NULL"
                           + " ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
                       BATCH);
               sendAll(rows);
@@ -85,7 +88,13 @@ public class OutboxRelay {
     List<CompletableFuture<?>> acks = new ArrayList<>(rows.size());
     try {
       for (Map<String, Object> row : rows) {
-        acks.add(kafka.send(KafkaSetup.ORDERS, (String) row.get("message_key"), (String) row.get("payload")));
+        // Send inside the order's own trace, so the Kafka send and the consumer join it.
+        var span = traces.resume((String) row.get("traceparent"), "outbox publish");
+        try (var scope = traces.inScope(span)) {
+          acks.add(kafka.send(KafkaSetup.ORDERS, (String) row.get("message_key"), (String) row.get("payload")));
+        } finally {
+          span.end();
+        }
       }
       CompletableFuture.allOf(acks.toArray(CompletableFuture[]::new))
           .get(SEND_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
