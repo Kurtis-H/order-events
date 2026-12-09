@@ -84,6 +84,26 @@ So an event can arrive twice but is never lost. The consumer's dedupe by message
 | Waiting for each ack | 57 ms | 1,481 | 9 s (budget 5 s) | 3,000 of 3,000 seats |
 | Whole batch, then the acks | 82 ms | 540 | under 1 s | 3,000 of 3,000 seats |
 
+## Chaos under load
+
+The outbox promises no lost and no doubled events when Kafka or Postgres fails. The [chaos job](.github/workflows/ci.yml) tests that promise under load. It puts [Toxiproxy](https://github.com/Shopify/toxiproxy) between the service and both Kafka and Postgres, sends 20 orders a second for 100 s ([`perf/chaos.js`](perf/chaos.js)), and meanwhile:
+
+- adds 500 ms of latency to Kafka, then cuts it for 8 s;
+- cuts Postgres for 5 s just as the Kafka backlog starts arriving at the consumer;
+- builds another backlog, then cuts Postgres for 45 s, longer than the connection pool's 30 s wait;
+- cuts Postgres once more at steady state.
+
+Kafka advertises the proxy's address, so every connection goes through it, not just the first. Afterwards [`scripts/check-chaos.sh`](scripts/check-chaos.sh) reads the database directly and requires:
+- every committed order to be sold exactly once;
+- nothing to be dead-lettered (an outage isn't a poison message);
+- every order k6 was told was accepted to exist.
+
+**Result: no bug.** On the last run, 1,461 orders were accepted, 2,922 seats were committed and 2,922 were sold, with nothing left unsent and nothing dead-lettered. Orders sent while Postgres was down failed with an error, and none was reported accepted without being saved.
+
+The first version of the test passed for the wrong reason. It cut Postgres while nothing was in flight: with Postgres down no order commits, so no new event exists for the consumer to fail on. The cuts now land while a backlog is draining.
+
+The consumer survives the 45 s cut because each retry waits up to 30 s for a connection, so its retries span about two minutes. An outage longer than that would send events to the dead-letter topic, from which they would have to be replayed.
+
 ## Mutation testing
 
 [PIT](https://pitest.org/) makes small changes to the service and requires a test to fail for each one. Every test here runs against real Kafka and Postgres, so it runs as its own CI job and fails below 85%. The first run killed 65 of 72 mutants (90%).
