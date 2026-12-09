@@ -77,8 +77,10 @@ class TracingTest {
               assertThat(kinds(trace))
                   .as("spans in the request's trace: %s; consumer spans elsewhere: %s", describe(trace), consumers(all))
                   .contains(SpanKind.PRODUCER, SpanKind.CONSUMER);
-              SpanData send = only(trace, SpanKind.PRODUCER);
-              SpanData receive = only(trace, SpanKind.CONSUMER);
+              // By topic: a message that fails is also sent to and read from orders.DLT, in the
+              // same trace (seen with the contract-drift bug on).
+              SpanData send = only(trace, SpanKind.PRODUCER, "orders send");
+              SpanData receive = only(trace, SpanKind.CONSUMER, "orders process");
               assertThat(receive.getParentSpanId()).as("the consumer's parent is the send").isEqualTo(send.getSpanId());
             });
   }
@@ -95,9 +97,10 @@ class TracingTest {
     return trace.stream().map(SpanData::getKind).toList();
   }
 
-  private static SpanData only(List<SpanData> trace, SpanKind kind) {
-    List<SpanData> found = trace.stream().filter(s -> s.getKind() == kind).toList();
-    assertThat(found).as("%s spans in the trace: %s", kind, describe(trace)).hasSize(1);
+  private static SpanData only(List<SpanData> trace, SpanKind kind, String name) {
+    List<SpanData> found =
+        trace.stream().filter(s -> s.getKind() == kind && s.getName().equals(name)).toList();
+    assertThat(found).as("%s '%s' spans in the trace: %s", kind, name, describe(trace)).hasSize(1);
     return found.get(0);
   }
 
