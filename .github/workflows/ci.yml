@@ -102,6 +102,11 @@ jobs:
           k6-version: "2.4.0"
       - name: 1,500 orders; the outbox keeps up and every event arrives once
         shell: bash
+        env:
+          # k6's own dashboard, exported as one HTML file at the end (no server kept running).
+          K6_WEB_DASHBOARD: "true"
+          K6_WEB_DASHBOARD_PORT: "-1"
+          K6_WEB_DASHBOARD_EXPORT: /tmp/k6-report.html
         run: k6 run --summary-export /tmp/k6-summary.json perf/orders.js | tee /tmp/k6.txt
       - name: Service log
         if: failure()
@@ -110,7 +115,9 @@ jobs:
         if: always()
         with:
           name: k6-summary
-          path: /tmp/k6-summary.json
+          path: |
+            /tmp/k6-summary.json
+            /tmp/k6-report.html
           retention-days: 14
 
   mutation:
@@ -212,6 +219,11 @@ jobs:
         with:
           k6-version: "2.4.0"
       - name: 100 s of orders; Kafka slowed and cut; Postgres cut for 5 s and then 45 s as backlogs drain, and once more
+        env:
+          # k6's own dashboard, exported as one HTML file at the end (no server kept running).
+          K6_WEB_DASHBOARD: "true"
+          K6_WEB_DASHBOARD_PORT: "-1"
+          K6_WEB_DASHBOARD_EXPORT: /tmp/k6-chaos-report.html
         run: SHOW=$(date +%s) k6 run perf/chaos.js
       - name: Every committed order sold exactly once, nothing dead-lettered
         run: |
@@ -220,3 +232,9 @@ jobs:
       - name: Service log
         if: failure()
         run: grep -E "WARN|ERROR" /tmp/service.log | tail -n 80
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: k6-chaos-report
+          path: /tmp/k6-chaos-report.html
+          retention-days: 14
