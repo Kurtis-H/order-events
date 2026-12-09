@@ -116,6 +116,12 @@ Most of the remaining survivors are:
 - a planted-bug branch;
 - the dead-letter listing, which the contract tests read through the database rather than the endpoint.
 
+## Tracing
+
+The service is traced with OpenTelemetry, which exports over OTLP when an endpoint is configured (`MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT`). Kafka sends and receives join a trace through the `traceparent` header. [`TracingTest`](src/test/java/dev/kurtis/orders/TracingTest.java) collects spans in memory and requires one order to be one trace, from the HTTP request through the Kafka send to the consumer, with the consumer's parent being the send.
+
+That test failed on its first run. The outbox sends later, on the relay's thread, after the request has finished. So the request's trace held only the server span, and every event started a trace of its own: you could not follow an order from the request to the consumer. Each outbox row now keeps the `traceparent` of the request that wrote it, and the relay sends inside a span resumed from it. A failed message's trip to the dead-letter topic shows up in the same trace.
+
 ## Endpoints
 
 | Endpoint | What it does |
