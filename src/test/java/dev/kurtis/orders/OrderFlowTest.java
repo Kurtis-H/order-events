@@ -99,7 +99,10 @@ class OrderFlowTest {
     long order = placeThroughTheApi(4);
     await().atMost(PATIENCE).untilAsserted(() -> assertThat(sold(show)).isEqualTo(4));
 
-    given().post("/orders/{id}/cancel", order).then().statusCode(200);
+    var body = given().post("/orders/{id}/cancel", order).then().statusCode(200).extract().jsonPath();
+    // Checked because PIT showed an empty body passed this test (a surviving mutant).
+    assertThat(body.getLong("id")).isEqualTo(order);
+    assertThat(body.getBoolean("cancelled")).isTrue();
     await().atMost(PATIENCE).untilAsserted(() -> assertThat(sold(show)).isZero());
 
     given().post("/orders/{id}/cancel", order).then().statusCode(409); // only once
