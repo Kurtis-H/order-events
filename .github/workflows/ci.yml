@@ -47,6 +47,12 @@ jobs:
           name: test-reports
           path: target/surefire-reports
           retention-days: 14
+      - name: Report results to the quality dashboard
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@9f90813785f638742060b79ad68b13466ae5264e # Kurtis-H/quality-dashboard#18
+        with:
+          results: |
+            junit Contract and flow tests: target/surefire-reports/TEST-*.xml
 
   lint:
     name: Scripts
@@ -112,6 +118,12 @@ jobs:
           name: k6-summary
           path: /tmp/k6-summary.json
           retention-days: 14
+      - name: Report results to the quality dashboard
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@9f90813785f638742060b79ad68b13466ae5264e # Kurtis-H/quality-dashboard#18
+        with:
+          results: |
+            k6 Load test (k6): /tmp/k6-summary.json
 
   mutation:
     name: Mutation testing (PIT)
@@ -150,6 +162,12 @@ jobs:
           name: pit-report
           path: target/pit-reports
           retention-days: 14
+      - name: Report results to the quality dashboard
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@9f90813785f638742060b79ad68b13466ae5264e # Kurtis-H/quality-dashboard#18
+        with:
+          results: |
+            pit Mutation score (PIT): target/pit-reports/mutations.xml
 
   chaos:
     name: Chaos under load (Toxiproxy cuts Kafka and Postgres); no event lost or doubled
