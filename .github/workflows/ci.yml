@@ -35,6 +35,14 @@ jobs:
           junit: target/surefire-reports/*.xml
           run-per-dir: "true"
           cache-key-prefix: flaky-order-events
+      - name: Report results to the quality dashboard
+        # Before the planted-bug runs below: they rerun the tests against broken builds
+        # and replace the surefire reports, so only these are the real run's.
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@9f90813785f638742060b79ad68b13466ae5264e # Kurtis-H/quality-dashboard#18
+        with:
+          results: |
+            junit Contract and flow tests: target/surefire-reports/TEST-*.xml
       - name: Every planted bug is caught by its own tests
         shell: bash # with pipefail, so tee doesn't hide the exit code
         run: scripts/prove-bugs.sh | tee -a "$GITHUB_STEP_SUMMARY"
@@ -47,12 +55,6 @@ jobs:
           name: test-reports
           path: target/surefire-reports
           retention-days: 14
-      - name: Report results to the quality dashboard
-        if: always()
-        uses: Kurtis-H/quality-dashboard/report@9f90813785f638742060b79ad68b13466ae5264e # Kurtis-H/quality-dashboard#18
-        with:
-          results: |
-            junit Contract and flow tests: target/surefire-reports/TEST-*.xml
 
   lint:
     name: Scripts
