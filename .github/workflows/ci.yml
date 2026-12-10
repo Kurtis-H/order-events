@@ -35,6 +35,14 @@ jobs:
           junit: target/surefire-reports/*.xml
           run-per-dir: "true"
           cache-key-prefix: flaky-order-events
+      - name: Report results to the quality dashboard
+        # Before the planted-bug runs below: they rerun the tests against broken builds
+        # and replace the surefire reports, so only these are the real run's.
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@f0728d825329752a7af3d85e18c9f71e507828cc # main
+        with:
+          results: |
+            junit Contract and flow tests: target/surefire-reports/TEST-*.xml
       - name: Every planted bug is caught by its own tests
         shell: bash # with pipefail, so tee doesn't hide the exit code
         run: scripts/prove-bugs.sh | tee -a "$GITHUB_STEP_SUMMARY"
@@ -112,6 +120,12 @@ jobs:
           name: k6-summary
           path: /tmp/k6-summary.json
           retention-days: 14
+      - name: Report results to the quality dashboard
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@f0728d825329752a7af3d85e18c9f71e507828cc # main
+        with:
+          results: |
+            k6 Load test (k6): /tmp/k6-summary.json
 
   mutation:
     name: Mutation testing (PIT)
@@ -150,6 +164,12 @@ jobs:
           name: pit-report
           path: target/pit-reports
           retention-days: 14
+      - name: Report results to the quality dashboard
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@f0728d825329752a7af3d85e18c9f71e507828cc # main
+        with:
+          results: |
+            pit Mutation score (PIT): target/pit-reports/mutations.xml
 
   chaos:
     name: Chaos under load (Toxiproxy cuts Kafka and Postgres); no event lost or doubled
