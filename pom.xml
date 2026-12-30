@@ -20,7 +20,7 @@
     <java.version>21</java.version>
     <!-- GHSA-hjgg-fgrg-v37h. Remove once the Spring Boot parent manages 11.0.29 or later. -->
     <tomcat.version>11.0.29</tomcat.version>
-    <rest-assured.version>6.3.0</rest-assured.version>
+    <rest-assured.version>7.0.1</rest-assured.version>
     <json-schema-validator.version>1.5.9</json-schema-validator.version>
   </properties>
 
